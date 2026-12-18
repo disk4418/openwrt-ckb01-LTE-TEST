@@ -1,0 +1,63 @@
+#!/bin/sh
+. /lib/functions.sh
+. /lib/netifd/netifd-proto.sh
+interface="$1"
+json_load "$2"
+json_get_vars ifname up
+if [ "$up" != 1 ]; then
+ proto_init_update "$ifname" 0
+ proto_send_update "$interface"
+ exit 0
+fi
+# jshn has one active namespace: proto_init_update resets it. Extract all
+# WDS fields before initializing the outgoing netifd notification.
+have4=0; have6=0; mtu4=; mtu=
+if json_select ipv4; then
+ json_get_vars address gateway netmask dns1 dns2 mtu
+ mtu4="$mtu"
+ have4=1
+ json_select ..
+fi
+if json_select ipv6; then
+ mtu=
+ json_get_vars address6 gateway6 prefix6 dns6_1 dns6_2 mtu
+ [ -n "$mtu" ] || mtu="$mtu4"
+ json_select ..
+ have6=1
+else
+ mtu="$mtu4"
+fi
+proto_init_update "$ifname" 1
+proto_set_keep 1
+metric=$(uci -q get "network.$interface.metric")
+[ -n "$metric" ] || metric=10
+if [ "$have4" -eq 1 ]; then
+ [ -z "$address" ] || proto_add_ipv4_address "$address" "${netmask:-255.255.255.255}"
+ [ -z "$gateway" ] || {
+  proto_add_ipv4_route "$gateway" 32 '' '' "$metric"
+  proto_add_ipv4_route 0.0.0.0 0 "$gateway" '' "$metric"
+ }
+ [ -z "$dns1" ] || proto_add_dns_server "$dns1"
+ [ -z "$dns2" ] || proto_add_dns_server "$dns2"
+fi
+if [ -n "$mtu" ] && [ "$mtu" -ge 1280 ] 2>/dev/null; then
+ cur_mtu=$(cat "/sys/class/net/$ifname/mtu" 2>/dev/null || :)
+ [ "$cur_mtu" = "$mtu" ] || ip link set dev "$ifname" mtu "$mtu"
+fi
+if [ "$have6" -eq 1 ]; then
+ if [ -n "$address6" ]; then
+  if [ -n "$prefix6" ] && [ "$prefix6" -le 64 ] 2>/dev/null; then
+   proto_add_ipv6_address "$address6" 128
+   proto_add_ipv6_prefix "$address6/$prefix6"
+  else
+   proto_add_ipv6_address "$address6" "${prefix6:-128}"
+  fi
+ fi
+ [ -z "$gateway6" ] || {
+  proto_add_ipv6_route "$gateway6" 128 '' "$metric"
+  proto_add_ipv6_route :: 0 "$gateway6" "$metric"
+ }
+ [ -z "$dns6_1" ] || proto_add_dns_server "$dns6_1"
+ [ -z "$dns6_2" ] || proto_add_dns_server "$dns6_2"
+fi
+proto_send_update "$interface"

@@ -1,0 +1,12 @@
+# Append these lines to Chibiaoiro/openwrt-ckb01's config.seed to pull in
+# the ported LTE/modem userspace stack. These are package *selections*;
+# the kernel-side MHI/QRTR/WWAN support is already present because the
+# qualcommax base target (which both forks build from) enables it, and
+# the MHI/MSI driver fix is already in this repo's 0995/0996/0997 patches.
+CONFIG_PACKAGE_ckb01-modem=y
+CONFIG_PACKAGE_qmi-utils=y
+CONFIG_PACKAGE_kmod-rmnet=y
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_jsonfilter=y
+CONFIG_PACKAGE_uhttpd=y
+CONFIG_PACKAGE_coreutils-timeout=y

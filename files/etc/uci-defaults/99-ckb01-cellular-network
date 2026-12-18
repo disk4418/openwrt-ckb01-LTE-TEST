@@ -1,0 +1,78 @@
+#!/bin/sh
+# openwrt-ckb01 (Chibiaoiro) ships br-lan = {lan1, lan2} with no WAN
+# interface at all (see files/etc/config/network / dhcp in that repo).
+# That means BOTH physical ports hand out DHCP leases, so plugging this
+# device into an existing router/LAN turns it into a second, conflicting
+# DHCP server (symptom: random/duplicate leases, clients losing IP,
+# "rogue DHCP" warnings). This mirrors the split baiyunquan/
+# SoftBank-Air-5-OpenWrt uses: LAN1 -> WAN (dhcp client), LAN2 -> LAN,
+# plus a dedicated `cellular` interface for the SDX55 modem (ckb01_qmi).
+#
+# Safe to re-run: uci-defaults scripts only execute once per image
+# unless CKB01_FORCE_NETWORK_RESPLIT=1 is set manually before boot.
+
+. /lib/functions/system.sh
+[ "$(board_name)" = "oppo,ckb01" ] || exit 0
+
+uci -q batch <<-EOF
+	delete network.lan
+	set network.lan=interface
+	set network.lan.device='lan2'
+	set network.lan.proto='static'
+	set network.lan.ipaddr='192.168.5.1'
+	set network.lan.netmask='255.255.255.0'
+	set network.lan.ip6assign='60'
+
+	set network.wan=interface
+	set network.wan.device='lan1'
+	set network.wan.proto='dhcp'
+	set network.wan.metric='20'
+
+	set network.wan6=interface
+	set network.wan6.device='lan1'
+	set network.wan6.proto='dhcpv6'
+	set network.wan6.metric='20'
+
+	set network.cellular=interface
+	set network.cellular.proto='ckb01_qmi'
+	set network.cellular.apn='3gnet'
+	set network.cellular.endpoint='4'
+	set network.cellular.metric='10'
+	set network.cellular.auto='0'
+
+	delete dhcp.lan
+	set dhcp.lan=dhcp
+	set dhcp.lan.interface='lan'
+	set dhcp.lan.start='100'
+	set dhcp.lan.limit='150'
+	set dhcp.lan.leasetime='12h'
+	set dhcp.lan.dhcpv4='server'
+	set dhcp.lan.dhcpv6='server'
+	set dhcp.lan.ra='server'
+
+	delete dhcp.wan
+	set dhcp.wan=dhcp
+	set dhcp.wan.interface='wan'
+	set dhcp.wan.ignore='1'
+
+	set dhcp.cellular=dhcp
+	set dhcp.cellular.interface='cellular'
+	set dhcp.cellular.ignore='1'
+	set dhcp.cellular.master='1'
+
+	commit network
+	commit dhcp
+EOF
+
+for zone in $(uci -q show firewall | sed -n 's/^firewall\.\([^=]*\)=zone$/\1/p'); do
+	[ "$(uci -q get "firewall.$zone.name")" = wan ] || continue
+	uci -q del_list "firewall.$zone.network=wan"
+	uci -q del_list "firewall.$zone.network=wan6"
+	uci add_list "firewall.$zone.network=wan"
+	uci add_list "firewall.$zone.network=wan6"
+	uci -q del_list "firewall.$zone.network=cellular"
+	uci add_list "firewall.$zone.network=cellular"
+done
+uci commit firewall
+
+exit 0
